@@ -23,8 +23,8 @@ Grado en Ingeniería Informática
 | [**Semana 8**](S8/README.md) | **Canarias de noche**: visualización 3D con three.js de datos abiertos con información geográfica. Luz nocturna VIIRS y relieve de Canarias como terreno con displacement map, agujas de luz con InstancedMesh, observatorios y cumbres leídos desde un CSV, estrellas con partículas, menú con lil-gui e interactividad con Raycasting | Completada | [Ver memoria técnica y código](S8/README.md) |
 | [**Semana 9**](S9/README.md) | **Mar nocturno digital**: shader de fragmentos en GLSL con patrón generativo y dinámico (rejilla ondulada, ola diagonal y destellos bioluminiscentes), versión *tiny code* de 510 bytes que se ejecuta en el editor de The Book of Shaders, e integración como ShaderMaterial en la escena de Canarias de noche, donde el brillo del mar cambia con la luz artificial | Completada | [Ver memoria técnica y código](S9/README.md) |
 | [**Semana 11**](S11/README.md) | **Caja de música interactiva**: animación con Tween.js y three.js de una caja de música con jerarquía de pivotes (tapa, manivela y pedestal), manivela clicable con Raycaster, bailarina que sube y gira con partículas, y sincronización con la melodía *River Flows in You* mediante THREE.Audio y un sonido de cuerda generado con Web Audio API | Completada | [Ver memoria técnica y código](S11/README.md) |
+| [**Semanas 12 y 13**](S12-S13/README.md) | **Mercado Navideño WebXR**: simulación interactiva de realidad virtual (VR) con WebXR y three.js (r126). Atención a clientes contrarreloj con barra de paciencia progresiva, mandos 3D con láser y Raycasting, locomoción con joysticks mediante `userRig`, economía con desbloqueo de productos y mejoras, colocación libre de decoraciones `.glb` con previsualización semitransparente y rotación, trenes animados, nieve con partículas y panel 3D integrado para controlar la música y el volumen | Completada | [Ver memoria técnica y código](S12-S13/README.md) |
 <!-- - [Semana 10](S10/README.md)  -->
-<!-- - [Semana 12](S12/README.md) -->
 
 ---
 
@@ -36,5 +36,6 @@ Grado en Ingeniería Informática
 - **Datos de la práctica S8:** luz nocturna de [NASA Worldview](https://worldview.earthdata.nasa.gov) (VIIRS) y mapa de elevación de [Tangram Heightmapper](https://tangrams.github.io/heightmapper/).
 - **Shaders de la práctica S9:** funciones de aleatoriedad y patrones basadas en [The Book of Shaders](https://thebookofshaders.com) (Patricio Gonzalez Vivo y Jen Lowe).
 - **Audio de la práctica S11:** *River Flows in You* (versión caja de música) de [MusicBoxManiacs](https://musicboxmaniacs.com/).
+- **Recursos de la práctica S12-S13:** modelos 3D navideños en formato `.glb` (incluyendo assets de [Kenney](https://kenney.nl/)) y pista de audio ambiental navideña (`musica_navidad.mp3`).
 
 ---
