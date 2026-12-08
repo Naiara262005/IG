@@ -1,0 +1,1618 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <title>Mercado Navideño WebXR</title>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, user-scalable=no"
+    />
+    <link type="text/css" rel="stylesheet" href="styles.css" />
+    <script
+      src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r126/three.js"
+      crossorigin="anonymous"
+    ></script>
+  </head>
+
+  <body style="margin: 0; overflow: hidden; background: #0d1b2a;">
+    <script type="module">
+      import { VRButton } from "https://unpkg.com/three@0.126.0/examples/jsm/webxr/VRButton.js";
+      import { GLTFLoader } from "https://unpkg.com/three@0.126.0/examples/jsm/loaders/GLTFLoader.js";
+      import { XRControllerModelFactory } from "https://unpkg.com/three@0.126.0/examples/jsm/webxr/XRControllerModelFactory.js";
+
+      // =====================================================================
+      // 1. VARIABLES Y CONSTANTES GLOBALES
+      // =====================================================================
+      let camera, scene, renderer;
+      let groundMesh;
+      const userRig = new THREE.Group();
+      const marketGroup = new THREE.Group();
+      const gltfLoader = new GLTFLoader();
+      const clock = new THREE.Clock();
+
+      let controller0, controller1;
+      const raycaster = new THREE.Raycaster();
+      const tempMatrix = new THREE.Matrix4();
+      const interactables = [];
+
+      // Modo colocación libre con previsualización y rotación
+      let pendingPlacement = null;
+      let placementRing = null;
+      let placementPreviewGroup = null;
+      let placementRotationY = 0;
+
+      // Controles PC (ratón + WASD para probar fuera de gafas)
+      let isDragging = false;
+      let prevPointer = { x: 0, y: 0 };
+      let pcYaw = 0;
+      let pcPitch = -0.12;
+      const keysPressed = {};
+
+      // =====================================================================
+      // 2. SISTEMA DE MÚSICA NAVIDEÑA
+      // =====================================================================
+      let musicVolume = 0.3; // Arranca suave al 30 %
+      let musicPlaying = false;
+      let audioStatusMesh = null;
+      let audioToggleBtnMesh = null;
+
+      const bgMusic = new Audio("./audio/musica_navidad.mp3");
+      bgMusic.loop = true;
+      bgMusic.volume = musicVolume;
+
+      function toggleMusic(forceState = null) {
+        const nextState = forceState !== null ? forceState : !musicPlaying;
+        musicPlaying = nextState;
+
+        if (musicPlaying) {
+          bgMusic.volume = musicVolume;
+          bgMusic.play().catch((err) => console.warn("Audio bloqueado hasta interacción:", err));
+        } else {
+          bgMusic.pause();
+        }
+        updateAudioPanel();
+      }
+
+      function changeMusicVolume(delta) {
+        musicVolume = Math.max(0, Math.min(1, Math.round((musicVolume + delta) * 10) / 10));
+        bgMusic.volume = musicVolume;
+        if (musicVolume > 0 && !musicPlaying) {
+          toggleMusic(true);
+        } else {
+          updateAudioPanel();
+        }
+      }
+
+      // =====================================================================
+      // 3. ESTADO DEL JUEGO, MEJORAS Y CATÁLOGOS
+      // =====================================================================
+      const COUNTER_Z = -1.1;
+      const COUNTER_TOP_Y = 0.9;
+      const SHELF_LOW_Y = COUNTER_TOP_Y + 0.04;
+      const SHELF_HIGH_Y = COUNTER_TOP_Y + 0.34;
+
+      let money = 0;
+      let servedCount = 0;
+      let priceBonus = 0;
+      let priceUpgradeCost = 20;
+      let snowUnlocked = false;
+      let snowSystem = null;
+      let snowData = [];
+
+      let heldItem = null;
+      let heldByController = null;
+      let priorityOrderId = null;
+      const activeCoins = [];
+      const trainPivots = [];
+
+      const CUSTOMER_SLOTS = [
+        { x: -1.1, z: -2.05, rotY: 0.38, coinX: -0.45, exitDir: -1, customer: null, respawnTimer: 0 },
+        { x: 0.0, z: -2.25, rotY: 0.0, coinX: 0.0, exitDir: -1, customer: null, respawnTimer: 0 },
+        { x: 1.1, z: -2.05, rotY: -0.38, coinX: 0.32, exitDir: 1, customer: null, respawnTimer: 2.5 },
+      ];
+      const leavingCustomers = [];
+      let nextCustomerIndex = 0;
+
+      const CHRISTMAS_CUSTOMERS = [
+        { name: "Sr. Nieves", file: "./models/snowman-hat.glb", height: 1.55, fallbackColor: 0xe2e8f0 },
+        { name: "Reno", file: "./models/reindeer.glb", height: 1.45, fallbackColor: 0x92400e },
+        { name: "Copito", file: "./models/snowman.glb", height: 1.5, fallbackColor: 0xf1f5f9 },
+        { name: "Galleta", file: "./models/gingerbread-man.glb", height: 1.45, fallbackColor: 0xb45309 },
+        { name: "Cascanueces", file: "./models/nutcracker.glb", height: 1.6, fallbackColor: 0xb91c1c },
+        { name: "Sra. Jengibre", file: "./models/gingerbread-woman.glb", height: 1.45, fallbackColor: 0xd97706 },
+      ];
+
+      let hudPanelMesh = null;
+      let registerScreenMesh = null;
+      let registerDrawerMesh = null;
+      let drawerTimer = 0;
+
+      const PRODUCT_CATALOG = [
+        {
+          id: "chocolate",
+          name: "Chocolate",
+          file: "./models/taza_chocolate.glb",
+          height: 0.16,
+          price: 5,
+          unlockCost: 0,
+          unlocked: true,
+          slot: [-0.62, SHELF_LOW_Y, COUNTER_Z + 0.04],
+          fallbackColor: 0x7c2d12,
+        },
+        {
+          id: "baston",
+          name: "Bastón",
+          file: "./models/baston_caramelo.glb",
+          height: 0.2,
+          price: 6,
+          unlockCost: 0,
+          unlocked: true,
+          slot: [-0.32, SHELF_LOW_Y, COUNTER_Z + 0.04],
+          fallbackColor: 0xdc2626,
+        },
+        {
+          id: "regalo",
+          name: "Regalo",
+          file: "./models/regalo.glb",
+          height: 0.18,
+          price: 8,
+          unlockCost: 0,
+          unlocked: true,
+          slot: [-0.02, SHELF_LOW_Y, COUNTER_Z + 0.04],
+          fallbackColor: 0x16a34a,
+        },
+        {
+          id: "galleta",
+          name: "Galleta",
+          file: "./models/gingerbread-man.glb",
+          height: 0.18,
+          price: 10,
+          unlockCost: 10,
+          unlocked: false,
+          slot: [-0.47, SHELF_HIGH_Y, COUNTER_Z - 0.04],
+          fallbackColor: 0xb45309,
+        },
+        {
+          id: "cascanueces",
+          name: "Cascanueces",
+          file: "./models/nutcracker.glb",
+          height: 0.22,
+          price: 15,
+          unlockCost: 15,
+          unlocked: false,
+          slot: [-0.15, SHELF_HIGH_Y, COUNTER_Z - 0.04],
+          fallbackColor: 0x1d4ed8,
+        },
+      ];
+
+      const PLACEABLE_CATALOG = [
+        {
+          id: "place_arbol",
+          name: "Árbol Navidad",
+          cost: 10,
+          items: [
+            { file: "./models/arbol_navidad.glb", height: 2.6, offset: [0, 0, 0], rotY: 0 },
+          ],
+        },
+        {
+          id: "place_trineo",
+          name: "Trineo y Regalo",
+          cost: 12,
+          items: [
+            { file: "./models/sled.glb", height: 0.55, offset: [0, 0, 0], rotY: 0 },
+            { file: "./models/present-a-round.glb", height: 0.34, offset: [0.45, 0, 0.25], rotY: 0.2 },
+          ],
+        },
+        {
+          id: "place_banco",
+          name: "Banco y Farola",
+          cost: 15,
+          items: [
+            { file: "./models/bench.glb", height: 0.85, offset: [0, 0, 0], rotY: 0 },
+            { file: "./models/lantern.glb", height: 1.9, offset: [0.75, 0, -0.2], rotY: 0 },
+          ],
+        },
+        {
+          id: "place_tren",
+          name: "Tren Navideño",
+          cost: 25,
+          isTrain: true,
+        },
+      ];
+
+      const productTemplates = {};
+      const productInstances = {};
+      let coinTemplate = null;
+
+      // =====================================================================
+      // 4. INICIALIZACIÓN (VRButton + userRig + Mandos 3D)
+      // =====================================================================
+      initConfiguration();
+      initScene();
+
+      function initConfiguration() {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0d1b2a);
+        scene.fog = new THREE.FogExp2(0x0d1b2a, 0.028);
+
+        camera = new THREE.PerspectiveCamera(
+          70,
+          window.innerWidth / window.innerHeight,
+          0.01,
+          60
+        );
+        camera.position.set(0, 1.65, 0);
+
+        userRig.position.set(0, 0, 0);
+        userRig.add(camera);
+        scene.add(userRig);
+        scene.add(marketGroup);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        renderer.xr.enabled = true;
+        renderer.xr.setReferenceSpaceType("local-floor");
+
+        container.appendChild(renderer.domElement);
+        document.body.appendChild(VRButton.createButton(renderer));
+
+        setupVRControllers();
+
+        renderer.xr.addEventListener("sessionstart", () => {
+          camera.position.set(0, 0, 0);
+          camera.rotation.set(0, 0, 0);
+          toggleMusic(true);
+        });
+
+        renderer.xr.addEventListener("sessionend", () => {
+          camera.position.set(0, 1.65, 0);
+          toggleMusic(false);
+        });
+
+        window.addEventListener("resize", () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        renderer.setAnimationLoop(render);
+      }
+
+      function setupVRControllers() {
+        const controllerModelFactory = new XRControllerModelFactory();
+
+        const buildController = (index) => {
+          const ctrl = renderer.xr.getController(index);
+
+          const lineGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(0, 0, 0),
+            new THREE.Vector3(0, 0, -1),
+          ]);
+          const lineMat = new THREE.LineBasicMaterial({ color: 0xfacc15 });
+          const line = new THREE.Line(lineGeo, lineMat);
+          line.scale.z = 5;
+          ctrl.add(line);
+
+          const dot = new THREE.Mesh(
+            new THREE.SphereGeometry(0.018, 12, 12),
+            new THREE.MeshBasicMaterial({ color: 0x22c55e })
+          );
+          dot.visible = false;
+          ctrl.add(dot);
+
+          ctrl.userData.line = line;
+          ctrl.userData.dot = dot;
+
+          ctrl.addEventListener("selectstart", () => onControllerSelect(ctrl));
+          userRig.add(ctrl);
+
+          const grip = renderer.xr.getControllerGrip(index);
+          grip.add(controllerModelFactory.createControllerModel(grip));
+          userRig.add(grip);
+
+          return ctrl;
+        };
+
+        controller0 = buildController(0);
+        controller1 = buildController(1);
+      }
+
+      function setRayFromController(controller) {
+        controller.updateMatrixWorld(true);
+        tempMatrix.identity().extractRotation(controller.matrixWorld);
+        raycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+        raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
+      }
+
+      function castGroundFromController(controller) {
+        setRayFromController(controller);
+        const hits = raycaster.intersectObject(groundMesh, false);
+        if (hits.length > 0 && hits[0].distance <= 14) {
+          return hits[0];
+        }
+        return null;
+      }
+
+      function updateControllerLaser(controller) {
+        if (!controller || !controller.userData.line) return;
+        const { line, dot } = controller.userData;
+
+        if (pendingPlacement) {
+          const groundHit = castGroundFromController(controller);
+          dot.visible = false;
+          if (groundHit) {
+            line.scale.z = groundHit.distance;
+            line.material.color.setHex(0x38bdf8);
+            placementRing.position.set(groundHit.point.x, 0.025, groundHit.point.z);
+            placementRing.visible = true;
+            if (placementPreviewGroup) {
+              placementPreviewGroup.position.set(groundHit.point.x, 0, groundHit.point.z);
+              placementPreviewGroup.rotation.y = placementRotationY;
+              placementPreviewGroup.visible = true;
+            }
+            return true;
+          } else {
+            line.scale.z = 6;
+            line.material.color.setHex(0x94a3b8);
+            return false;
+          }
+        }
+
+        setRayFromController(controller);
+        const hit = getFirstVisibleHit();
+        if (hit) {
+          line.scale.z = hit.distance;
+          line.material.color.setHex(0x22c55e);
+          dot.position.z = -hit.distance;
+          dot.visible = true;
+        } else {
+          line.scale.z = 5;
+          line.material.color.setHex(0xfacc15);
+          dot.visible = false;
+        }
+        return false;
+      }
+
+      function onControllerSelect(controller) {
+        if (pendingPlacement) {
+          const groundHit = castGroundFromController(controller);
+          if (groundHit) {
+            placePendingDecorationAt(groundHit.point.x, groundHit.point.z);
+          }
+          return;
+        }
+
+        setRayFromController(controller);
+        const hit = getFirstVisibleHit();
+        if (hit) {
+          handleInteraction(hit.object.userData.interact, controller);
+        } else if (heldItem && heldByController === controller) {
+          releaseHeldItem();
+        }
+      }
+
+      // =====================================================================
+      // 5. CARGA NORMALIZADA CON BOX3 (Escala real + Base en y = 0)
+      // =====================================================================
+      function loadNormalizedGLB(
+        url,
+        targetSize,
+        position,
+        rotY = 0,
+        onLoaded = null,
+        fallbackMesh = null,
+        parentGroup = marketGroup
+      ) {
+        gltfLoader.load(
+          url,
+          (gltf) => {
+            const root = new THREE.Group();
+            const model = gltf.scene;
+
+            const box = new THREE.Box3().setFromObject(model);
+            const size = new THREE.Vector3();
+            box.getSize(size);
+
+            const scaleFactor = size.y > 0.0001 ? targetSize / size.y : 1;
+            model.scale.setScalar(scaleFactor);
+
+            model.updateMatrixWorld(true);
+            const scaledBox = new THREE.Box3().setFromObject(model);
+            const scaledCenter = new THREE.Vector3();
+            scaledBox.getCenter(scaledCenter);
+
+            model.position.x -= scaledCenter.x;
+            model.position.z -= scaledCenter.z;
+            model.position.y -= scaledBox.min.y;
+
+            root.add(model);
+            root.rotation.y = rotY;
+            root.position.set(position[0], position[1], position[2]);
+            parentGroup.add(root);
+
+            if (onLoaded) onLoaded(root);
+          },
+          undefined,
+          () => {
+            if (fallbackMesh) {
+              const root = new THREE.Group();
+              root.add(fallbackMesh);
+              root.rotation.y = rotY;
+              root.position.set(position[0], position[1], position[2]);
+              parentGroup.add(root);
+              if (onLoaded) onLoaded(root);
+            }
+          }
+        );
+      }
+
+      // =====================================================================
+      // 6. ESCENA BASE, ARO DE COLOCACIÓN Y NIEVE DISPERSA
+      // =====================================================================
+      function initScene() {
+        const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95);
+        hemiLight.position.set(0, 10, 0);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xfff3d6, 0.95);
+        dirLight.position.set(4, 10, 5);
+        scene.add(dirLight);
+
+        const stallLight = new THREE.PointLight(0xffb74d, 1.1, 7);
+        stallLight.position.set(0, 2.1, -0.5);
+        scene.add(stallLight);
+
+        groundMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(60, 60),
+          new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.92 })
+        );
+        groundMesh.rotation.x = -Math.PI / 2;
+        groundMesh.position.y = 0;
+        scene.add(groundMesh);
+
+        placementRing = new THREE.Mesh(
+          new THREE.RingGeometry(0.28, 0.38, 32).rotateX(-Math.PI / 2),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+        );
+        placementRing.visible = false;
+        scene.add(placementRing);
+
+        loadNormalizedGLB("./models/arbol_navidad.glb", 2.9, [0, 0, -5.2], 0);
+        loadNormalizedGLB("./models/farola.glb", 2.25, [-2.8, 0, -3.6], 0);
+        loadNormalizedGLB("./models/farola.glb", 2.25, [2.8, 0, -3.6], Math.PI);
+
+        createStallAndProducts();
+        createProductShelf();
+        createCashRegister();
+        createShopPanels();
+        createAudioPanel();
+        createSnowParticles();
+        addPCInteraction();
+
+        spawnCustomerInSlot(0);
+        spawnCustomerInSlot(1);
+        updateHUD("¡Atiende y decora a tu gusto!");
+      }
+
+      function createSnowParticles() {
+        const count = 420;
+        const positions = new Float32Array(count * 3);
+        snowData = [];
+
+        for (let i = 0; i < count; i++) {
+          positions[i * 3] = (Math.random() - 0.5) * 36;
+          positions[i * 3 + 1] = Math.random() * 14 + 0.2;
+          positions[i * 3 + 2] = (Math.random() - 0.5) * 36 - 2;
+
+          snowData.push({
+            speed: 0.35 + Math.random() * 0.75,
+            driftX: (Math.random() - 0.5) * 0.45,
+            driftZ: (Math.random() - 0.5) * 0.45,
+            phase: Math.random() * Math.PI * 2,
+          });
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+        const mat = new THREE.PointsMaterial({
+          color: 0xffffff,
+          size: 0.045,
+          transparent: true,
+          opacity: 0.8,
+        });
+        snowSystem = new THREE.Points(geo, mat);
+        snowSystem.visible = false;
+        scene.add(snowSystem);
+      }
+
+      function createProductShelf() {
+        const shelfGroup = new THREE.Group();
+        const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3317, roughness: 0.85 });
+
+        const lowBoard = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.04, 0.28), woodMat);
+        lowBoard.position.set(-0.32, COUNTER_TOP_Y + 0.02, COUNTER_Z + 0.04);
+        shelfGroup.add(lowBoard);
+
+        const highBoard = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.04, 0.2), woodMat);
+        highBoard.position.set(-0.32, COUNTER_TOP_Y + 0.32, COUNTER_Z - 0.04);
+        shelfGroup.add(highBoard);
+
+        [-0.78, 0.14].forEach((xPos) => {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.36, 0.28), woodMat);
+          post.position.set(xPos, COUNTER_TOP_Y + 0.18, COUNTER_Z);
+          shelfGroup.add(post);
+        });
+
+        marketGroup.add(shelfGroup);
+      }
+
+      function createCashRegister() {
+        const regGroup = new THREE.Group();
+        regGroup.position.set(0.55, COUNTER_TOP_Y, COUNTER_Z + 0.02);
+        regGroup.rotation.y = -0.2;
+
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.5, metalness: 0.3 });
+        const drawerMat = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.6 });
+        const keyMat = new THREE.MeshStandardMaterial({ color: 0xe5e7eb, roughness: 0.7 });
+
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.26), bodyMat);
+        base.position.y = 0.045;
+        regGroup.add(base);
+
+        registerDrawerMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.22), drawerMat);
+        registerDrawerMesh.position.set(0, 0.045, 0.03);
+        regGroup.add(registerDrawerMesh);
+
+        const top = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.18), bodyMat);
+        top.position.set(0, 0.14, -0.02);
+        top.rotation.x = 0.3;
+        regGroup.add(top);
+
+        const keys = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.02, 0.11), keyMat);
+        keys.position.set(0, 0.19, 0.01);
+        keys.rotation.x = 0.3;
+        regGroup.add(keys);
+
+        registerScreenMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.22, 0.09),
+          new THREE.MeshBasicMaterial({
+            map: createTextTexture("CAJA", "0 €", "#064e3b"),
+          })
+        );
+        registerScreenMesh.position.set(0, 0.26, -0.07);
+        regGroup.add(registerScreenMesh);
+
+        marketGroup.add(regGroup);
+      }
+
+      function createStallAndProducts() {
+        loadNormalizedGLB("./models/cabana.glb", 2.6, [0, 0, -0.3], 0);
+
+        const fallbackCounter = new THREE.Mesh(
+          new THREE.BoxGeometry(1.7, COUNTER_TOP_Y, 0.6),
+          new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 })
+        );
+        fallbackCounter.position.y = COUNTER_TOP_Y / 2;
+        loadNormalizedGLB("./models/mostrador.glb", COUNTER_TOP_Y, [0, 0, COUNTER_Z], 0, null, fallbackCounter);
+
+        gltfLoader.load("./models/moneda.glb", (gltf) => {
+          const g = new THREE.Group();
+          const m = gltf.scene;
+          const b = new THREE.Box3().setFromObject(m);
+          const s = new THREE.Vector3();
+          b.getSize(s);
+          const maxDim = Math.max(s.x, s.y, s.z);
+          m.scale.setScalar(maxDim > 0.0001 ? 0.08 / maxDim : 1);
+          m.updateMatrixWorld(true);
+          const sb = new THREE.Box3().setFromObject(m);
+          const sc = new THREE.Vector3();
+          sb.getCenter(sc);
+          m.position.set(-sc.x, -sb.min.y, -sc.z);
+          g.add(m);
+          coinTemplate = g;
+        });
+
+        PRODUCT_CATALOG.forEach((prod) => {
+          const fallback = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.055, 0.055, prod.height, 14),
+            new THREE.MeshStandardMaterial({ color: prod.fallbackColor })
+          );
+          fallback.position.y = prod.height / 2;
+
+          loadNormalizedGLB(
+            prod.file,
+            prod.height,
+            prod.slot,
+            0,
+            (root) => {
+              productTemplates[prod.id] = root.clone();
+              root.visible = prod.unlocked;
+
+              const hitBox = new THREE.Mesh(
+                new THREE.BoxGeometry(0.22, prod.height + 0.06, 0.22),
+                new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+              );
+              hitBox.position.y = prod.height / 2;
+              root.add(hitBox);
+
+              productInstances[prod.id] = {
+                id: prod.id,
+                name: prod.name,
+                price: prod.price,
+                mesh: root,
+                homePos: new THREE.Vector3(prod.slot[0], prod.slot[1], prod.slot[2]),
+              };
+
+              registerInteractable(root, { type: "product", productId: prod.id });
+            },
+            fallback
+          );
+        });
+      }
+
+      // =====================================================================
+      // 7. PREVISUALIZACIÓN FANTASMA + COLOCACIÓN CON ROTACIÓN EXACTA
+      // =====================================================================
+      function applyGhostEffect(object3D) {
+        object3D.traverse((child) => {
+          if (child.isMesh && child.material) {
+            if (Array.isArray(child.material)) {
+              child.material = child.material.map((m) => {
+                const clone = m.clone();
+                clone.transparent = true;
+                clone.opacity = 0.55;
+                return clone;
+              });
+            } else {
+              const clone = child.material.clone();
+              clone.transparent = true;
+              clone.opacity = 0.55;
+              child.material = clone;
+            }
+          }
+        });
+      }
+
+      function clearPlacementPreview() {
+        if (placementPreviewGroup) {
+          scene.remove(placementPreviewGroup);
+          placementPreviewGroup = null;
+        }
+      }
+
+      function buildPlacementPreview(item) {
+        clearPlacementPreview();
+        placementPreviewGroup = new THREE.Group();
+        placementPreviewGroup.visible = false;
+        scene.add(placementPreviewGroup);
+
+        if (item.isTrain) {
+          const trackPreview = new THREE.Mesh(
+            new THREE.RingGeometry(1.03, 1.27, 48).rotateX(-Math.PI / 2),
+            new THREE.MeshBasicMaterial({
+              color: 0x38bdf8,
+              transparent: true,
+              opacity: 0.45,
+              side: THREE.DoubleSide,
+            })
+          );
+          trackPreview.position.y = 0.03;
+          placementPreviewGroup.add(trackPreview);
+
+          loadNormalizedGLB(
+            "./models/train-locomotive.glb",
+            0.3,
+            [1.15, 0.03, 0],
+            Math.PI / 2,
+            (root) => applyGhostEffect(root),
+            null,
+            placementPreviewGroup
+          );
+          return;
+        }
+
+        item.items.forEach((it) => {
+          loadNormalizedGLB(
+            it.file,
+            it.height,
+            it.offset,
+            it.rotY,
+            (root) => applyGhostEffect(root),
+            null,
+            placementPreviewGroup
+          );
+        });
+      }
+
+      function spawnKenneyTrainAt(centerX, centerZ, startRotY = 0) {
+        const radius = 1.15;
+
+        const trackGroup = new THREE.Group();
+        trackGroup.position.set(centerX, 0, centerZ);
+
+        const railMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.7, roughness: 0.3 });
+        const tieMat = new THREE.MeshStandardMaterial({ color: 0x5c3317, roughness: 0.9 });
+
+        [-0.07, 0.07].forEach((offset) => {
+          const rail = new THREE.Mesh(new THREE.TorusGeometry(radius + offset, 0.012, 8, 64), railMat);
+          rail.rotation.x = Math.PI / 2;
+          rail.position.y = 0.022;
+          trackGroup.add(rail);
+        });
+
+        const tieGeo = new THREE.BoxGeometry(0.24, 0.014, 0.045);
+        for (let i = 0; i < 36; i++) {
+          const a = (i / 36) * Math.PI * 2;
+          const tie = new THREE.Mesh(tieGeo, tieMat);
+          tie.position.set(Math.cos(a) * radius, 0.007, Math.sin(a) * radius);
+          tie.rotation.y = -a;
+          trackGroup.add(tie);
+        }
+        marketGroup.add(trackGroup);
+
+        const pivot = new THREE.Group();
+        pivot.position.set(centerX, 0.03, centerZ);
+        pivot.rotation.y = startRotY;
+        marketGroup.add(pivot);
+        trainPivots.push(pivot);
+
+        const cars = [
+          { file: "./models/train-locomotive.glb", height: 0.3, angle: 0.0 },
+          { file: "./models/train-tender.glb", height: 0.22, angle: 0.44 },
+          { file: "./models/train-wagon.glb", height: 0.26, angle: 0.88 },
+        ];
+
+        cars.forEach((car) => {
+          const x = Math.cos(car.angle) * radius;
+          const z = Math.sin(car.angle) * radius;
+          loadNormalizedGLB(car.file, car.height, [x, 0, z], Math.PI / 2 - car.angle, null, null, pivot);
+        });
+      }
+
+      function placePendingDecorationAt(x, z) {
+        if (!pendingPlacement) return;
+        const item = pendingPlacement;
+        const finalRot = placementRotationY;
+
+        pendingPlacement = null;
+        placementRing.visible = false;
+        clearPlacementPreview();
+
+        if (item.isTrain) {
+          spawnKenneyTrainAt(x, z, finalRot);
+        } else {
+          const placedGroup = new THREE.Group();
+          placedGroup.position.set(x, 0, z);
+          placedGroup.rotation.y = finalRot;
+          marketGroup.add(placedGroup);
+
+          item.items.forEach((it) => {
+            loadNormalizedGLB(it.file, it.height, it.offset, it.rotY, null, null, placedGroup);
+          });
+        }
+
+        updateHUD(`¡${item.name} colocado!`);
+      }
+
+      // =====================================================================
+      // 8. CLIENTES ALREDEDOR DEL MOSTRADOR CON CUENTA ATRÁS PROGRESIVA
+      // =====================================================================
+      function getCurrentPatience() {
+        return Math.max(18, 30 - Math.floor(servedCount / 5) * 2);
+      }
+
+      function createFallbackChristmasCharacter(colorHex) {
+        const g = new THREE.Group();
+        const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.7 });
+        const scarfMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
+        const hatMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.8 });
+
+        const bottom = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 16), bodyMat);
+        bottom.position.y = 0.32;
+        g.add(bottom);
+
+        const middle = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 16), bodyMat);
+        middle.position.y = 0.8;
+        g.add(middle);
+
+        const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.045, 10, 20), scarfMat);
+        scarf.rotation.x = Math.PI / 2;
+        scarf.position.y = 1.02;
+        g.add(scarf);
+
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 16), bodyMat);
+        head.position.y = 1.18;
+        g.add(head);
+
+        const hat = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.28, 16), hatMat);
+        hat.position.y = 1.44;
+        g.add(hat);
+
+        return g;
+      }
+
+      function createOrderTimerTexture(customerName, productName, price, timeLeft, maxTime) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+
+        const ratio = Math.max(0, Math.min(1, timeLeft / maxTime));
+        const barColor = ratio > 0.5 ? "#16a34a" : ratio > 0.25 ? "#eab308" : "#dc2626";
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(10, 10, 492, 200);
+        ctx.strokeStyle = ratio <= 0.25 ? "#dc2626" : "#0f172a";
+        ctx.lineWidth = 10;
+        ctx.strokeRect(10, 10, 492, 200);
+
+        ctx.beginPath();
+        ctx.moveTo(232, 210);
+        ctx.lineTo(256, 248);
+        ctx.lineTo(280, 210);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#334155";
+        ctx.font = "bold 32px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText(`${customerName}  (+${price} €)`, 256, 56);
+
+        ctx.fillStyle = "#0f172a";
+        ctx.font = "bold 50px Arial";
+        ctx.fillText(productName.toUpperCase(), 256, 118);
+
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fillRect(42, 148, 330, 34);
+        ctx.fillStyle = barColor;
+        ctx.fillRect(42, 148, 330 * ratio, 34);
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(42, 148, 330, 34);
+
+        ctx.fillStyle = barColor;
+        ctx.font = "bold 36px Arial";
+        ctx.textAlign = "left";
+        ctx.fillText(`${Math.ceil(timeLeft)}s`, 388, 177);
+
+        return new THREE.CanvasTexture(canvas);
+      }
+
+      function pickOrderForNewCustomer() {
+        if (priorityOrderId) {
+          const chosen = PRODUCT_CATALOG.find((p) => p.id === priorityOrderId);
+          priorityOrderId = null;
+          return chosen;
+        }
+        const available = PRODUCT_CATALOG.filter((p) => p.unlocked);
+        return available[Math.floor(Math.random() * available.length)];
+      }
+
+      function spawnCustomerInSlot(slotIndex) {
+        const slot = CUSTOMER_SLOTS[slotIndex];
+        if (!slot || slot.customer) return;
+
+        const preset = CHRISTMAS_CUSTOMERS[nextCustomerIndex % CHRISTMAS_CUSTOMERS.length];
+        nextCustomerIndex++;
+        const order = pickOrderForNewCustomer();
+        const maxTime = getCurrentPatience();
+        const finalPrice = order.price + priceBonus;
+
+        const group = new THREE.Group();
+        group.position.set(slot.x, 0, slot.z);
+        group.rotation.y = slot.rotY;
+
+        const hitbox = new THREE.Mesh(
+          new THREE.BoxGeometry(0.85, 1.85, 0.85),
+          new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+        );
+        hitbox.position.y = 0.92;
+        group.add(hitbox);
+
+        const bubbleMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.84, 0.42),
+          new THREE.MeshBasicMaterial({
+            map: createOrderTimerTexture(preset.name, order.name, finalPrice, maxTime, maxTime),
+            transparent: true,
+          })
+        );
+        bubbleMesh.position.set(0, 1.98, 0);
+        group.add(bubbleMesh);
+
+        marketGroup.add(group);
+
+        const customerObj = {
+          slotIndex,
+          name: preset.name,
+          orderId: order.id,
+          orderName: order.name,
+          price: finalPrice,
+          maxTime,
+          timeLeft: maxTime,
+          lastDisplayedSec: maxTime,
+          group,
+          bubbleMesh,
+          exitDir: slot.exitDir,
+          phase: Math.random() * Math.PI * 2,
+        };
+
+        slot.customer = customerObj;
+        registerInteractable(group, { type: "customer", customerObj });
+
+        const fallback = createFallbackChristmasCharacter(preset.fallbackColor);
+        loadNormalizedGLB(
+          preset.file,
+          preset.height,
+          [0, 0, 0],
+          0,
+          (loadedRoot) => registerInteractable(loadedRoot, { type: "customer", customerObj }),
+          fallback,
+          group
+        );
+      }
+
+      function dismissCustomer(customerObj, wasServed) {
+        const slot = CUSTOMER_SLOTS[customerObj.slotIndex];
+        if (slot && slot.customer === customerObj) {
+          slot.customer = null;
+          slot.respawnTimer = 2.0;
+        }
+
+        unregisterInteractable(customerObj.group);
+        customerObj.bubbleMesh.visible = false;
+        leavingCustomers.push(customerObj);
+
+        if (wasServed) {
+          servedCount++;
+        } else {
+          updateHUD(`¡${customerObj.name} se cansó de esperar!`);
+        }
+      }
+
+      function spawnRewardCoin(amount, coinX) {
+        const coinGroup = new THREE.Group();
+        const visual = coinTemplate
+          ? coinTemplate.clone()
+          : new THREE.Mesh(
+              new THREE.CylinderGeometry(0.04, 0.04, 0.012, 20),
+              new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.7, roughness: 0.2 })
+            );
+        if (!coinTemplate) visual.rotation.x = Math.PI / 2;
+        coinGroup.add(visual);
+
+        const coinHitbox = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, 0.18, 0.16),
+          new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+        );
+        coinHitbox.position.y = 0.05;
+        coinGroup.add(coinHitbox);
+
+        coinGroup.position.set(coinX, COUNTER_TOP_Y + 0.06, COUNTER_Z + 0.27);
+        marketGroup.add(coinGroup);
+
+        const coinObj = { mesh: coinGroup, amount };
+        activeCoins.push(coinObj);
+        registerInteractable(coinGroup, { type: "coin", coinObj });
+        updateHUD(`¡Entregado! Recoge +${amount} €`);
+      }
+
+      // =====================================================================
+      // 9. PANELES DE TIENDA Y PANEL 3D DE CONTROL DE MÚSICA
+      // =====================================================================
+      function createTextTexture(title, subtitle, bgColor = "#1e3a5f") {
+        const canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, 512, 256);
+        ctx.strokeStyle = "#facc15";
+        ctx.lineWidth = 10;
+        ctx.strokeRect(8, 8, 496, 240);
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 42px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText(title, 256, subtitle ? 95 : 145);
+
+        if (subtitle) {
+          ctx.fillStyle = "#fde047";
+          ctx.font = "bold 34px Arial";
+          ctx.fillText(subtitle, 256, 175);
+        }
+
+        return new THREE.CanvasTexture(canvas);
+      }
+
+      function createButtonMesh(title, subtitle, bgColor, pos, rotY, interactData) {
+        const btnMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.62, 0.22),
+          new THREE.MeshBasicMaterial({
+            map: createTextTexture(title, subtitle, bgColor),
+          })
+        );
+        btnMesh.position.set(pos[0], pos[1], pos[2]);
+        btnMesh.rotation.y = rotY;
+        marketGroup.add(btnMesh);
+
+        interactData.mesh = btnMesh;
+        registerInteractable(btnMesh, interactData);
+        return btnMesh;
+      }
+
+      function createAudioPanel() {
+        const audioGroup = new THREE.Group();
+        audioGroup.position.set(-1.15, 1.12, COUNTER_Z + 0.15);
+        audioGroup.rotation.y = 0.45;
+        marketGroup.add(audioGroup);
+
+        audioStatusMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.95, 0.18),
+          new THREE.MeshBasicMaterial({
+            map: createTextTexture("Música: OFF", "Volumen: 30%", "#1e293b"),
+          })
+        );
+        audioStatusMesh.position.set(0, 0.11, 0);
+        audioGroup.add(audioStatusMesh);
+
+        const volDownBtn = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.28, 0.17),
+          new THREE.MeshBasicMaterial({
+            map: createTextTexture("VOL -", "", "#334155"),
+          })
+        );
+        volDownBtn.position.set(-0.33, -0.09, 0);
+        audioGroup.add(volDownBtn);
+        registerInteractable(volDownBtn, { type: "audio_vol", delta: -0.1 });
+
+        audioToggleBtnMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.35, 0.17),
+          new THREE.MeshBasicMaterial({
+            map: createTextTexture("PLAY", "", "#15803d"),
+          })
+        );
+        audioToggleBtnMesh.position.set(0, -0.09, 0);
+        audioGroup.add(audioToggleBtnMesh);
+        registerInteractable(audioToggleBtnMesh, { type: "audio_toggle" });
+
+        const volUpBtn = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.28, 0.17),
+          new THREE.MeshBasicMaterial({
+            map: createTextTexture("VOL +", "", "#334155"),
+          })
+        );
+        volUpBtn.position.set(0.33, -0.09, 0);
+        audioGroup.add(volUpBtn);
+        registerInteractable(volUpBtn, { type: "audio_vol", delta: 0.1 });
+      }
+
+      function updateAudioPanel() {
+        const pct = Math.round(musicVolume * 100);
+        if (audioStatusMesh) {
+          if (audioStatusMesh.material.map) audioStatusMesh.material.map.dispose();
+          audioStatusMesh.material.map = createTextTexture(
+            musicPlaying ? "Música: ON" : "Música: OFF",
+            `Volumen: ${pct}%`,
+            "#1e293b"
+          );
+          audioStatusMesh.material.needsUpdate = true;
+        }
+        if (audioToggleBtnMesh) {
+          if (audioToggleBtnMesh.material.map) audioToggleBtnMesh.material.map.dispose();
+          audioToggleBtnMesh.material.map = createTextTexture(
+            musicPlaying ? "PAUSA" : "PLAY",
+            "",
+            musicPlaying ? "#b91c1c" : "#15803d"
+          );
+          audioToggleBtnMesh.material.needsUpdate = true;
+        }
+      }
+
+      function createShopPanels() {
+        hudPanelMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.95, 0.36),
+          new THREE.MeshBasicMaterial({
+            map: createTextTexture("Dinero: 0 €", "¡A vender!", "#14532d"),
+          })
+        );
+        hudPanelMesh.position.set(-1.15, 1.55, COUNTER_Z + 0.15);
+        hudPanelMesh.rotation.y = 0.45;
+        marketGroup.add(hudPanelMesh);
+
+        const col1X = 1.15;
+        const col1Z = COUNTER_Z + 0.2;
+        const col1Rot = -0.42;
+
+        createButtonMesh(
+          "Vender Galleta",
+          "Desbloquear: 10 €",
+          "#1d4ed8",
+          [col1X, 1.72, col1Z],
+          col1Rot,
+          { type: "unlock_product", ref: PRODUCT_CATALOG[3], label: "Vender Galleta" }
+        );
+
+        createButtonMesh(
+          "Vender Cascanueces",
+          "Desbloquear: 15 €",
+          "#1d4ed8",
+          [col1X, 1.44, col1Z],
+          col1Rot,
+          { type: "unlock_product", ref: PRODUCT_CATALOG[4], label: "Vender Cascanueces" }
+        );
+
+        createButtonMesh(
+          "Subir Precios (+2€)",
+          `Mejorar: ${priceUpgradeCost} €`,
+          "#7c2d12",
+          [col1X, 1.16, col1Z],
+          col1Rot,
+          { type: "upgrade_prices" }
+        );
+
+        createButtonMesh(
+          "Activar Nieve",
+          "Comprar: 30 €",
+          "#0369a1",
+          [col1X, 0.88, col1Z],
+          col1Rot,
+          { type: "unlock_snow", cost: 30 }
+        );
+
+        const col2X = 1.72;
+        const col2Z = COUNTER_Z + 0.56;
+        const col2Rot = -0.68;
+        const ys = [1.72, 1.44, 1.16, 0.88];
+
+        PLACEABLE_CATALOG.forEach((item, i) => {
+          createButtonMesh(
+            `+ ${item.name}`,
+            `Colocar: ${item.cost} €`,
+            "#15803d",
+            [col2X, ys[i], col2Z],
+            col2Rot,
+            { type: "buy_placeable", ref: item }
+          );
+        });
+      }
+
+      function updateHUD(statusText) {
+        if (hudPanelMesh) {
+          if (hudPanelMesh.material.map) hudPanelMesh.material.map.dispose();
+          hudPanelMesh.material.map = createTextTexture(`Dinero: ${money} €`, statusText, "#14532d");
+          hudPanelMesh.material.needsUpdate = true;
+        }
+        if (registerScreenMesh) {
+          if (registerScreenMesh.material.map) registerScreenMesh.material.map.dispose();
+          registerScreenMesh.material.map = createTextTexture("CAJA", `${money} €`, "#064e3b");
+          registerScreenMesh.material.needsUpdate = true;
+        }
+      }
+
+      // =====================================================================
+      // 10. INTERACCIÓN (MANDOS VR + RATÓN/TECLADO EN PC)
+      // =====================================================================
+      function registerInteractable(object3D, data) {
+        object3D.traverse((child) => {
+          if (child.isMesh) {
+            child.userData.interact = data;
+            if (!interactables.includes(child)) {
+              interactables.push(child);
+            }
+          }
+        });
+      }
+
+      function unregisterInteractable(object3D) {
+        object3D.traverse((child) => {
+          if (child.isMesh) {
+            const idx = interactables.indexOf(child);
+            if (idx !== -1) interactables.splice(idx, 1);
+            delete child.userData.interact;
+          }
+        });
+      }
+
+      function addPCInteraction() {
+        window.addEventListener("keydown", (e) => (keysPressed[e.code] = true));
+        window.addEventListener("keyup", (e) => (keysPressed[e.code] = false));
+
+        renderer.domElement.addEventListener(
+          "wheel",
+          (e) => {
+            if (pendingPlacement && !renderer.xr.isPresenting) {
+              placementRotationY += e.deltaY * 0.0025;
+            }
+          },
+          { passive: true }
+        );
+
+        renderer.domElement.addEventListener("pointerdown", (e) => {
+          isDragging = true;
+          prevPointer.x = e.clientX;
+          prevPointer.y = e.clientY;
+        });
+
+        window.addEventListener("pointermove", (e) => {
+          if (renderer.xr.isPresenting) return;
+
+          if (pendingPlacement) {
+            const mouse = new THREE.Vector2(
+              (e.clientX / window.innerWidth) * 2 - 1,
+              -(e.clientY / window.innerHeight) * 2 + 1
+            );
+            raycaster.setFromCamera(mouse, camera);
+            const hits = raycaster.intersectObject(groundMesh, false);
+            if (hits.length > 0 && hits[0].distance <= 14) {
+              placementRing.position.set(hits[0].point.x, 0.025, hits[0].point.z);
+              placementRing.visible = true;
+              if (placementPreviewGroup) {
+                placementPreviewGroup.position.set(hits[0].point.x, 0, hits[0].point.z);
+                placementPreviewGroup.rotation.y = placementRotationY;
+                placementPreviewGroup.visible = true;
+              }
+            } else {
+              placementRing.visible = false;
+              if (placementPreviewGroup) placementPreviewGroup.visible = false;
+            }
+          }
+
+          if (!isDragging) return;
+          pcYaw -= (e.clientX - prevPointer.x) * 0.004;
+          pcPitch = Math.max(-1.2, Math.min(1.2, pcPitch - (e.clientY - prevPointer.y) * 0.004));
+          prevPointer.x = e.clientX;
+          prevPointer.y = e.clientY;
+          camera.rotation.order = "YXZ";
+          camera.rotation.y = pcYaw;
+          camera.rotation.x = pcPitch;
+        });
+
+        window.addEventListener("pointerup", () => (isDragging = false));
+
+        renderer.domElement.addEventListener("click", (e) => {
+          if (renderer.xr.isPresenting) return;
+          const mouse = new THREE.Vector2(
+            (e.clientX / window.innerWidth) * 2 - 1,
+            -(e.clientY / window.innerHeight) * 2 + 1
+          );
+          raycaster.setFromCamera(mouse, camera);
+
+          if (pendingPlacement) {
+            const hits = raycaster.intersectObject(groundMesh, false);
+            if (hits.length > 0 && hits[0].distance <= 14) {
+              placePendingDecorationAt(hits[0].point.x, hits[0].point.z);
+            }
+            return;
+          }
+
+          const hit = getFirstVisibleHit();
+          if (hit) handleInteraction(hit.object.userData.interact, null);
+        });
+      }
+
+      function getFirstVisibleHit() {
+        const hits = raycaster.intersectObjects(interactables, false);
+        for (let i = 0; i < hits.length; i++) {
+          const obj = hits[i].object;
+          const data = obj.userData.interact;
+          if (!data) continue;
+
+          if (heldItem && data.type === "product" && data.productId === heldItem.id) continue;
+
+          let vis = true;
+          obj.traverseAncestors((a) => {
+            if (!a.visible) vis = false;
+          });
+          if (vis && obj.visible) return hits[i];
+        }
+        return null;
+      }
+
+      function handleInteraction(data, controller) {
+        if (!data) return;
+
+        if (data.type === "audio_toggle") {
+          toggleMusic();
+          return;
+        }
+
+        if (data.type === "audio_vol") {
+          changeMusicVolume(data.delta);
+          return;
+        }
+
+        if (data.type === "product") {
+          const item = productInstances[data.productId];
+          if (!item || !item.mesh.visible) return;
+          if (heldItem) releaseHeldItem();
+          heldItem = item;
+          heldByController = controller;
+          updateHUD(`Llevas: ${item.name}`);
+          return;
+        }
+
+        if (data.type === "customer") {
+          const c = data.customerObj;
+          if (!c) return;
+          if (!heldItem) {
+            updateHUD(`${c.name} quiere ${c.orderName}`);
+            return;
+          }
+          if (heldItem.id === c.orderId) {
+            const reward = c.price;
+            const slot = CUSTOMER_SLOTS[c.slotIndex];
+            releaseHeldItem();
+            spawnRewardCoin(reward, slot.coinX);
+            dismissCustomer(c, true);
+          } else {
+            updateHUD(`${c.name} quería ${c.orderName}`);
+            releaseHeldItem();
+          }
+          return;
+        }
+
+        if (data.type === "coin" && data.coinObj) {
+          const coinObj = data.coinObj;
+          const idx = activeCoins.indexOf(coinObj);
+          if (idx !== -1) {
+            money += coinObj.amount;
+            unregisterInteractable(coinObj.mesh);
+            marketGroup.remove(coinObj.mesh);
+            activeCoins.splice(idx, 1);
+            drawerTimer = 0.8;
+            updateHUD(`+${coinObj.amount} € en caja`);
+          }
+          return;
+        }
+
+        if (data.type === "unlock_product") {
+          if (data.ref.unlocked) return;
+          if (money < data.ref.unlockCost) {
+            updateHUD(`Te faltan ${data.ref.unlockCost - money} €`);
+            return;
+          }
+          money -= data.ref.unlockCost;
+          data.ref.unlocked = true;
+          if (productInstances[data.ref.id]) productInstances[data.ref.id].mesh.visible = true;
+          priorityOrderId = data.ref.id;
+
+          if (data.mesh.material.map) data.mesh.material.map.dispose();
+          data.mesh.material.map = createTextTexture(data.label, "DESBLOQUEADO", "#374151");
+          data.mesh.material.needsUpdate = true;
+          updateHUD(`¡${data.ref.name} lista! Próximo cliente`);
+          return;
+        }
+
+        if (data.type === "upgrade_prices") {
+          if (money < priceUpgradeCost) {
+            updateHUD(`Te faltan ${priceUpgradeCost - money} €`);
+            return;
+          }
+          money -= priceUpgradeCost;
+          priceBonus += 2;
+          priceUpgradeCost += 15;
+
+          if (data.mesh.material.map) data.mesh.material.map.dispose();
+          data.mesh.material.map = createTextTexture(
+            `Precios (+${priceBonus}€)`,
+            `Subir más: ${priceUpgradeCost} €`,
+            "#7c2d12"
+          );
+          data.mesh.material.needsUpdate = true;
+          updateHUD(`¡Todas las ventas +${priceBonus} €!`);
+          return;
+        }
+
+        if (data.type === "unlock_snow") {
+          if (snowUnlocked) return;
+          if (money < data.cost) {
+            updateHUD(`Te faltan ${data.cost - money} €`);
+            return;
+          }
+          money -= data.cost;
+          snowUnlocked = true;
+          if (snowSystem) snowSystem.visible = true;
+
+          if (data.mesh.material.map) data.mesh.material.map.dispose();
+          data.mesh.material.map = createTextTexture("Nieve Navideña", "ACTIVADA", "#374151");
+          data.mesh.material.needsUpdate = true;
+          updateHUD("¡Empieza a nevar!");
+          return;
+        }
+
+        if (data.type === "buy_placeable") {
+          const item = data.ref;
+          if (money < item.cost) {
+            updateHUD(`Te faltan ${item.cost - money} €`);
+            return;
+          }
+          if (heldItem) releaseHeldItem();
+          money -= item.cost;
+          pendingPlacement = item;
+          placementRotationY = 0;
+          buildPlacementPreview(item);
+          updateHUD("Stick der: rotar | Gatillo: poner");
+        }
+      }
+
+      function releaseHeldItem() {
+        if (!heldItem) return;
+        heldItem.mesh.position.copy(heldItem.homePos);
+        heldItem.mesh.rotation.set(0, 0, 0);
+        heldItem = null;
+        heldByController = null;
+      }
+
+      // =====================================================================
+      // 11. BUCLE DE RENDERIZADO (JOYSTICKS VR + PREVIEW + TRENES + NIEVE)
+      // =====================================================================
+      function render() {
+        const dt = clock.getDelta();
+        const elapsed = clock.elapsedTime;
+
+        // 1. Joysticks VR (Izquierdo: caminar | Derecho: rotar objeto si colocas, si no girar cámara)
+        const session = renderer.xr.getSession();
+        if (session) {
+          const moveSpeed = 2.4 * dt;
+          const turnSpeed = 1.8 * dt;
+
+          const xrCamera = renderer.xr.getCamera(camera);
+          const forward = new THREE.Vector3();
+          xrCamera.getWorldDirection(forward);
+          forward.y = 0;
+          if (forward.lengthSq() > 0.0001) forward.normalize();
+          const right = new THREE.Vector3()
+            .crossVectors(forward, new THREE.Vector3(0, 1, 0))
+            .normalize();
+
+          for (const source of session.inputSources) {
+            if (!source.gamepad || source.gamepad.axes.length < 4) continue;
+            const xAxis = source.gamepad.axes[2] || 0;
+            const yAxis = source.gamepad.axes[3] || 0;
+
+            if (source.handedness === "left") {
+              if (Math.abs(yAxis) > 0.15) {
+                userRig.position.addScaledVector(forward, -yAxis * moveSpeed);
+              }
+              if (Math.abs(xAxis) > 0.15) {
+                userRig.position.addScaledVector(right, xAxis * moveSpeed);
+              }
+            } else if (source.handedness === "right") {
+              if (pendingPlacement) {
+                if (Math.abs(xAxis) > 0.15) {
+                  placementRotationY -= xAxis * 2.4 * dt;
+                }
+              } else if (Math.abs(xAxis) > 0.2) {
+                userRig.rotation.y -= xAxis * turnSpeed;
+              }
+            }
+          }
+
+          const hit0 = updateControllerLaser(controller0);
+          const hit1 = updateControllerLaser(controller1);
+          if (pendingPlacement && !hit0 && !hit1) {
+            placementRing.visible = false;
+            if (placementPreviewGroup) placementPreviewGroup.visible = false;
+          }
+        } else {
+          const speed = 2.5 * dt;
+          const forward = new THREE.Vector3(-Math.sin(pcYaw), 0, -Math.cos(pcYaw));
+          const right = new THREE.Vector3(Math.cos(pcYaw), 0, -Math.sin(pcYaw));
+          if (keysPressed["KeyW"] || keysPressed["ArrowUp"]) userRig.position.addScaledVector(forward, speed);
+          if (keysPressed["KeyS"] || keysPressed["ArrowDown"]) userRig.position.addScaledVector(forward, -speed);
+          if (keysPressed["KeyA"] || keysPressed["ArrowLeft"]) userRig.position.addScaledVector(right, -speed);
+          if (keysPressed["KeyD"] || keysPressed["ArrowRight"]) userRig.position.addScaledVector(right, speed);
+
+          if (pendingPlacement) {
+            if (keysPressed["KeyQ"]) placementRotationY += 2.2 * dt;
+            if (keysPressed["KeyE"]) placementRotationY -= 2.2 * dt;
+            if (placementPreviewGroup) placementPreviewGroup.rotation.y = placementRotationY;
+          }
+        }
+
+        // 2. Actualizar clientes y cuentas atrás
+        CUSTOMER_SLOTS.forEach((slot, idx) => {
+          if (slot.customer) {
+            const c = slot.customer;
+            c.timeLeft -= dt;
+            c.group.position.y = Math.abs(Math.sin(elapsed * 3.2 + c.phase)) * 0.035;
+
+            const sec = Math.ceil(c.timeLeft);
+            if (sec !== c.lastDisplayedSec && sec >= 0) {
+              c.lastDisplayedSec = sec;
+              c.bubbleMesh.material.map.dispose();
+              c.bubbleMesh.material.map = createOrderTimerTexture(
+                c.name,
+                c.orderName,
+                c.price,
+                c.timeLeft,
+                c.maxTime
+              );
+              c.bubbleMesh.material.needsUpdate = true;
+            }
+
+            if (c.timeLeft <= 0) {
+              dismissCustomer(c, false);
+            }
+          } else {
+            slot.respawnTimer -= dt;
+            if (slot.respawnTimer <= 0) {
+              spawnCustomerInSlot(idx);
+            }
+          }
+        });
+
+        for (let i = leavingCustomers.length - 1; i >= 0; i--) {
+          const c = leavingCustomers[i];
+          c.group.position.x += c.exitDir * dt * 1.5;
+          c.group.rotation.y = c.exitDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+          c.group.position.y = Math.abs(Math.sin(elapsed * 6)) * 0.045;
+          if (Math.abs(c.group.position.x) > 3.6) {
+            marketGroup.remove(c.group);
+            leavingCustomers.splice(i, 1);
+          }
+        }
+
+        // 3. Animar todos los trenes colocados
+        trainPivots.forEach((pivot) => {
+          pivot.rotation.y += dt * 0.55;
+        });
+
+        // 4. Animar nieve dispersa con velocidad y balanceo individuales
+        if (snowSystem && snowSystem.visible) {
+          const pos = snowSystem.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            const d = snowData[i];
+            let x = pos.getX(i) + Math.sin(elapsed * 0.8 + d.phase) * d.driftX * dt;
+            let y = pos.getY(i) - dt * d.speed;
+            let z = pos.getZ(i) + Math.cos(elapsed * 0.7 + d.phase) * d.driftZ * dt;
+
+            if (y < 0.05) {
+              y = 11 + Math.random() * 3.5;
+              x = (Math.random() - 0.5) * 36;
+              z = (Math.random() - 0.5) * 36 - 2;
+            }
+            pos.setXYZ(i, x, y, z);
+          }
+          pos.needsUpdate = true;
+        }
+
+        if (registerDrawerMesh) {
+          if (drawerTimer > 0) {
+            drawerTimer -= dt;
+            registerDrawerMesh.position.z = 0.13;
+          } else {
+            registerDrawerMesh.position.z = 0.03;
+          }
+        }
+
+        activeCoins.forEach((c) => {
+          c.mesh.rotation.y += dt * 2.5;
+        });
+
+        // 5. Producto agarrado: sigue al mando en VR o a la cámara en PC
+        if (heldItem) {
+          if (heldByController && renderer.xr.isPresenting) {
+            const handPos = new THREE.Vector3(0, 0, -0.22);
+            heldByController.localToWorld(handPos);
+            heldItem.mesh.position.copy(marketGroup.worldToLocal(handPos));
+          } else {
+            const worldTarget = new THREE.Vector3(0.2, -0.22, -0.45)
+              .applyQuaternion(camera.quaternion)
+              .add(camera.getWorldPosition(new THREE.Vector3()));
+            heldItem.mesh.position.copy(marketGroup.worldToLocal(worldTarget));
+          }
+        }
+
+        renderer.render(scene, camera);
+      }
+    </script>
+  </body>
+</html>
