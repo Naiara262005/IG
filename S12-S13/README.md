@@ -10,7 +10,7 @@ Informática Gráfica · Curso 2026/2027
 
 **Autora:** Naiara Díaz Hernández  
 [![GitHub](https://img.shields.io/badge/GitHub-Naiara262005-181717?logo=github)](https://github.com/Naiara262005/IG)
-[![CodeSandbox](https://codesandbox.io/p/sandbox/fragrant-resonance-j4qmkk)](https://codesandbox.io/p/sandbox/fragrant-resonance-j4qmkk)
+[![CodeSandbox](https://codesandbox.io/p/sandbox/fragrant-resonance-j4qmkk)](https://codesandbox.io/p/sandbox/j4qmkk)
 
 </div>
 
