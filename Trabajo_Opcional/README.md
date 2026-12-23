@@ -2,6 +2,11 @@
 
 Proyecto opcional de **Informática Gráfica** (Escuela de Ingeniería Informática, ULPGC) desarrollado en **Unity 6 (URP)** con soporte multiplataforma para **PC (Windows)** y **móvil (Android)**.
 
+## Demo en vídeo
+[![Ver demo en YouTube](https://img.shields.io/badge/YouTube-Ver%20demo-FF0000?logo=youtube&logoColor=white)](https://youtu.be/BLoqbzmGgDY)
+
+[![Demo Sector 05](https://img.youtube.com/vi/BLoqbzmGgDY/hqdefault.jpg)](https://youtu.be/BLoqbzmGgDY)
+
 ## Salas del complejo
 1. **Sala 1 · Cámara 05 (Energía):** caja de interruptores binarios (`101 = 5`), tres núcleos energéticos con intercambio libre en pedestales, vitrina del escáner ultravioleta y teclado de salida con pistas ocultas ordenadas por número de vértices.
 2. **Sala 2 · Calibración Óptica:** circuito interactivo de puertas lógicas (`XOR / NOT / AND`) en la pared Este combinado con tabla ASCII hexadecimal oculta en tinta UV, espejo dañado indicador y circuito de espejos con láser reflectante en tiempo real (`Vector3.Reflect`) y chispas.
